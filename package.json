@@ -1,0 +1,27 @@
+{
+	"name": "nosedive-dash",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Dash: a nosedive hero's sprint, edited in a WYSIWYG Markdown editor on the trunk and shown read-only off it, served on localhost behind a token or mounted at /dash by brij.",
+	"type": "module",
+	"scripts": {
+		"core-types": "test -d ../nosedive-core || (git clone -q https://github.com/KnowBoss/nosedive-core.git ../nosedive-core && cd ../nosedive-core && git checkout -q f6a52fcc2ffabf82318a5316c8bdccfcbaf218e9 && npm ci --no-audit --no-fund && npm run build)",
+		"typecheck": "tsc",
+		"test": "node --test src/*.test.ts lib/dash/*.test.ts",
+		"vendor": "node scripts/vendor.ts"
+	},
+	"devDependencies": {
+		"@milkdown/kit": "7.25.0",
+		"@types/jsdom": "^21.1.7",
+		"@types/node": "^24.0.0",
+		"esbuild": "0.28.2",
+		"jsdom": "26.1.0",
+		"nosedive-katy": "github:KnowBoss/nosedive-katy#main",
+		"typescript": "^5.9.0"
+	},
+	"dependencies": {
+		"dompurify": "3.5.1",
+		"marked": "18.4.0",
+		"yaml": "2.9.1"
+	}
+}
