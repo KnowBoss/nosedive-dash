@@ -100,6 +100,24 @@ test("katy's Stop presence refuses a save; an unreadable presence refuses too (f
 	}
 });
 
+test("the current katy's object presence reads the same: Here saves, Stop and a missing presence refuse", () => {
+	const { hero, id } = heroWithDash();
+	try {
+		const answer = (out: string) => fakeNosedive((args, stdin) => (args[0] === "katy:presence" ? { code: 0, out, err: "" } : nosedive(hero, args, stdin)));
+		const stop = answer('{"ok":true,"presence":{"presence":"stop","since":"2030-01-08T10:00:00Z"}}\n');
+		assert.throws(() => saveDash(hero, { id, hash: findDoc(hero, id)!.hash, body: "# X\n" }, { nosedive: stop.run }), (e: any) => e.code === "stopped");
+		const missing = answer('{"ok":true,"presence":{}}\n');
+		assert.throws(() => saveDash(hero, { id, hash: findDoc(hero, id)!.hash, body: "# X\n" }, { nosedive: missing.run }), (e: any) => e.code === "presence-unknown");
+		assert.deepEqual([...stop.calls, ...missing.calls].filter((c) => c.args[0] === "crud"), []);
+		const here = answer('{"ok":true,"presence":{"presence":"here","since":"2030-01-08T10:00:00Z"}}\n');
+		const r = saveDash(hero, { id, hash: findDoc(hero, id)!.hash, body: "# Dash\n\nSaved while Here.\n" }, { nosedive: here.run });
+		assert.equal(r.saved, true);
+		assert.match(text(hero, id), /Saved while Here\./);
+	} finally {
+		dropHero(hero);
+	}
+});
+
 test("a doc changed on disk since the page loaded it is refused as a conflict, with its new version to show beside the edits", () => {
 	const { hero, id } = heroWithDash();
 	try {

@@ -90,7 +90,16 @@ test("--dry-run plans only; a dirty checkout or katy's Stop refuses; a hero with
 		git(hero, "clean", "-qf");
 		const stop = fakeNosedive((a) => (a[0] === "katy:presence" ? { code: 0, out: '{"ok":true,"presence":"stop"}\n', err: "" } : undefined));
 		assert.throws(() => migrate(hero, { nosedive: stop.run }), (e: any) => e.code === "stopped");
-		assert.deepEqual([...fake.calls, ...stop.calls].filter((c) => c.args[0] === "crud"), []);
+		// The current katy answers an object: Stop and a missing presence refuse, Here migrates.
+		const answer = (out: string) => fakeNosedive((a) => (a[0] === "katy:presence" ? { code: 0, out, err: "" } : undefined));
+		const stopObject = answer('{"ok":true,"presence":{"presence":"stop","since":"2030-01-08T10:00:00Z"}}\n');
+		assert.throws(() => migrate(hero, { nosedive: stopObject.run }), (e: any) => e.code === "stopped" && /presence is stop/.test(e.message));
+		const missing = answer('{"ok":true,"presence":{}}\n');
+		assert.throws(() => migrate(hero, { nosedive: missing.run }), (e: any) => e.code === "stopped" && /unknown/.test(e.message));
+		assert.deepEqual([...fake.calls, ...stop.calls, ...stopObject.calls, ...missing.calls].filter((c) => c.args[0] === "crud"), []);
+		const here = answer('{"ok":true,"presence":{"presence":"here","since":"2030-01-08T10:00:00Z"}}\n');
+		assert.equal(migrate(hero, { nosedive: here.run }).moved.length, 3);
+		assert.equal(here.calls.filter((c) => c.args[0] === "crud").length, 2, "the re-kind batch and the kind's drop");
 	} finally {
 		dropHero(hero);
 	}

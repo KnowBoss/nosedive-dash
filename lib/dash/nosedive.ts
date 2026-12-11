@@ -51,7 +51,10 @@ export function katyPresence(nosedive: Nosedive, main: string): Presence {
 	}
 	try {
 		const v = JSON.parse(line) as { ok?: boolean; presence?: unknown; error?: unknown };
-		if (v.ok && typeof v.presence === "string") return { worn: true, presence: v.presence };
+		// An older katy answers `presence` as a string; the current one as an object with its own `presence` string.
+		const p = v.presence;
+		const presence = typeof p === "string" ? p : p && typeof p === "object" && typeof (p as { presence?: unknown }).presence === "string" ? (p as { presence: string }).presence : null;
+		if (v.ok && presence !== null) return { worn: true, presence };
 		return { worn: true, presence: null, why: String(v.error ?? "katy:presence answered no presence").slice(0, 300) };
 	} catch {
 		return { worn: true, presence: null, why: "katy:presence printed no JSON line" };
