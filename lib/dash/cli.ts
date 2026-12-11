@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { unlinkSync } from "node:fs";
 import type { Args, Ctx } from "nosedive-core";
 import { currentDash } from "./current.ts";
@@ -121,6 +121,13 @@ export async function foregroundAction(args: Args, ctx: Ctx): Promise<void> {
 	ctx.err(`dash: stopped (${why})`);
 }
 
+/** Whether `pid`'s command line is a dash server's (`dash:serve --foreground`, or `serve-main.ts`). */
+export function isDashServer(pid: number): boolean {
+	const r = spawnSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8", windowsHide: true });
+	const args = r.status === 0 ? r.stdout.trim() : "";
+	return /\bdash:serve\b/.test(args) || /lib\/dash\/serve-main\.ts/.test(args);
+}
+
 /** `dash:stop`: SIGTERM to the running page's pid, then waits for it (10 s). */
 export async function stopAction(_args: Args, ctx: Ctx): Promise<void> {
 	return cli(async () => {
@@ -132,6 +139,13 @@ export async function stopAction(_args: Args, ctx: Ctx): Promise<void> {
 				unlinkSync(holderFile(main));
 			} catch {}
 			return { stopped: false, running: false, why: "dash isn't running for this hero", stale: held.pid };
+		}
+		// The record may be old and its pid reused by something else: signal it only when it is a dash server.
+		if (!isDashServer(held.pid)) {
+			try {
+				unlinkSync(holderFile(main));
+			} catch {}
+			return { stopped: false, running: false, why: `pid ${held.pid} is not a dash server any more; its stale record is removed`, stale: held.pid };
 		}
 		process.kill(held.pid, "SIGTERM");
 		const until = Date.now() + 10_000;

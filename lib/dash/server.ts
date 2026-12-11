@@ -38,21 +38,27 @@ export function readStopped(main: string): { why: string; at: string; idleMinute
 }
 
 const TOKEN = /^[A-Za-z0-9_-]{20,200}$/;
-/** The hero's dash token, kept across starts so its link never changes: gitignored, mode 0600, made on first use. */
-export function stableToken(main: string): string {
-	const file = tokenFile(main);
-	const have = readText(file)?.trim() ?? "";
-	if (TOKEN.test(have)) {
-		try {
-			if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
-		} catch {}
-		return have;
-	}
+/**
+ * A new token for this start, written to the hero's token file (gitignored, mode 0600) for `dash:status` to print the link.
+ * It changes on every start: a cookie isn't scoped by port, so another localhost app on this machine may see it, and a
+ * token that outlives the server it was made for would stay good for the next one.
+ */
+export function newToken(main: string): string {
 	mkdirSync(dashDir(main), { recursive: true });
+	const file = tokenFile(main);
 	const token = randomBytes(24).toString("base64url");
 	writeFileSync(file, `${token}\n`, { mode: 0o600 });
+	try {
+		if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
+	} catch {}
 	return token;
 }
+
+/** The token the running page was started with, as its file records it. */
+export const currentToken = (main: string): string | null => {
+	const t = readText(tokenFile(main))?.trim() ?? "";
+	return TOKEN.test(t) ? t : null;
+};
 
 /** The hero's fixed dash port: `dash.port` in `.nosedive/local/config.yaml` or `.nosedive/config.yaml`, else 48000-48999 from the hero's id. */
 export function defaultPort(main: string): number {
@@ -123,7 +129,7 @@ export async function serve(opts: ServeOpts): Promise<Served> {
 	const startedFrom = top.ok && top.out && top.out !== main ? top.out : null;
 	const held = readHolder(main);
 	if (held && held.pid !== process.pid && pidAlive(held.pid)) throw new DashError(`dash: it already runs for this hero (pid ${held.pid}, port ${held.port}); dash:stop stops it`, "taken", 409);
-	const token = stableToken(main);
+	const token = newToken(main);
 	const pageKey = newKey();
 	const since = (opts.now?.() ?? new Date()).toISOString();
 	const idleMs = opts.idleMs ?? IDLE_MS;
@@ -135,7 +141,6 @@ export async function serve(opts: ServeOpts): Promise<Served> {
 	const cookie = () => `dash_t_${port}`;
 
 	const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-		last = Date.now();
 		const nonce = newNonce();
 		const sec = securityHeaders(nonce);
 		const verdict = guard(req, { token, pageKey, cookie: cookie(), tokenHeader: "x-dash-token" });
@@ -152,6 +157,8 @@ export async function serve(opts: ServeOpts): Promise<Served> {
 			res.writeHead(verdict.status, { ...sec, "content-type": "application/json; charset=utf-8" });
 			return res.end(JSON.stringify({ ok: false, error: verdict.why, code: verdict.status === 401 ? "token" : "forbidden", status: verdict.status }));
 		}
+		// Only a request that passed the guard keeps the page alive: strangers poking at the port don't.
+		last = Date.now();
 		let body: unknown = null;
 		try {
 			if (isWrite(req.method)) body = await readBody(req);

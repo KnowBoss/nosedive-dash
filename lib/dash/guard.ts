@@ -8,7 +8,9 @@ import type { IncomingMessage } from "node:http";
 // - the token on every request: `?t=<token>` in the link, traded once for an HttpOnly cookie, or a token header;
 // - a loopback Host (no DNS rebinding), an Origin (when sent) of that same host, no cross-site fetch;
 // - the page key on every write (any method but GET and HEAD): a same-origin fetch from the page carrying the key its
-//   HTML holds, never a token-only caller (a curl with the token can read, not write);
+//   HTML holds. It is a guard against a browser doing what the pilot didn't mean (CSRF from another site) and against
+//   DNS rebinding, together with the Origin and fetch-metadata checks. It is NOT a defence against local malware: anyone
+//   who holds the token can read the key from the page and send the headers a browser would. The token is per start.
 // - a strict CSP with a nonce, `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` (only the same origin, brij's
 //   own when mounted, may frame it), `connect-src 'self'`, `form-action 'none'`, nothing from a CDN.
 

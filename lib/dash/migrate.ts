@@ -6,7 +6,8 @@ import { dashProblems, DASH_CAPE_ID, type Doc, isDash, parseDoc } from "./doc.ts
 import { DashError, readText } from "./hero.ts";
 import { katyPresence, type Nosedive } from "./nosedive.ts";
 import { heroConfig, primaryDir, readDocs } from "./store.ts";
-import { checkoutOf } from "./trunk.ts";
+import { withLock } from "./save.ts";
+import { checkoutOf, saveRefusal } from "./trunk.ts";
 
 // `dash:migrate`: a hero that kept its sprints under a `dash` kind of its own (an open schema, `meta.week-of`) moves them
 // to the cape's `dash:dash` once it wears the cape, and drops its own kind; the docs stay, as history. The pilot runs it;
@@ -83,9 +84,13 @@ export function migrate(main: string, deps: { nosedive: Nosedive }, opts: { dryR
 	if (opts.dryRun) return { kind: kind?.path ?? null, moved, dropped: false, dryRun: true };
 	const p = katyPresence(deps.nosedive, main);
 	if (p.worn && p.presence !== "here" && p.presence !== "away") throw new DashError(`dash: katy's presence is ${p.presence ?? `unknown (${(p as { why: string }).why})`}, so nothing migrated`, "stopped", 423);
-	const c = checkoutOf(main);
-	if (c.inProgress) throw new DashError(`dash: the main checkout is in the middle of ${c.inProgress}; nothing migrated`, "in-progress", 409);
-	if (c.dirty.length) throw new DashError("dash: the main checkout has changes outside .nosedive/local/: commit or stash them first; nothing migrated", "dirty", 409);
+	// The same refusals as a save: on the trunk (not another branch, not a detached HEAD), clean, nothing in progress.
+	const refusal = saveRefusal(checkoutOf(main));
+	if (refusal) throw new DashError(`dash: ${refusal.why}; nothing migrated`, refusal.code, 409);
+	// Two crud calls: crud has no batch that both re-kinds docs and drops a kind. The re-kind is one commit that writes all or
+	// nothing; if the drop is then refused, the docs are already the cape's and the hero's kind is an empty leftover:
+	// `drop-refused` says so, and running dash:migrate again just drops it (nothing is left to re-kind).
+	return withLock(main, () => {
 	if (moves.length) {
 		const batch = moves.flatMap((m) => [{ quid: m.id, kind: "dash:dash" }, ...(Object.keys(m.patch).length ? [{ quid: m.id, meta: m.patch }] : [])]);
 		const r = deps.nosedive(main, ["crud", "--batch", "-"], stringify(batch, { lineWidth: 0 }));
@@ -95,8 +100,9 @@ export function migrate(main: string, deps: { nosedive: Nosedive }, opts: { dryR
 	if (kind) {
 		// The docs are the cape's now, so nothing names the hero's kind: it goes, as a kind no doc hangs from (`--sure`).
 		const r = deps.nosedive(main, ["crud", "--drop", kind.id, "--sure", "--hard"]);
-		if (r.code !== 0) throw new DashError(`dash: the docs moved to dash:dash, but crud refused to drop the hero's dash kind (${kind.path}): ${(r.err.trim() || r.out.trim()).slice(0, 600)}`, "drop-refused", 422, { moved });
+		if (r.code !== 0) throw new DashError(`dash: the docs moved to dash:dash, but crud refused to drop the hero's dash kind (${kind.path}): ${(r.err.trim() || r.out.trim()).slice(0, 600)}. Run dash:migrate again to retry the drop`, "drop-refused", 422, { moved, recovery: "run dash:migrate again: the docs are dash:dash now, so it only drops the hero's kind" });
 		dropped = true;
 	}
 	return { kind: kind?.path ?? null, moved, dropped };
+	});
 }

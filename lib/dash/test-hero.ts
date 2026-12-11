@@ -111,7 +111,18 @@ export async function runImpl(impl: (args: Args, ctx: Ctx) => Promise<void>, cwd
 
 export type Res = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
 /** One HTTP call to 127.0.0.1:<port> with a localhost Host. */
-export function call(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: unknown): Promise<Res> {
+export async function call(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: unknown): Promise<Res> {
+	// A loaded machine may refuse a connect the server is about to accept: retry a refused connect, never a refused request.
+	for (let tries = 0; ; tries++) {
+		try {
+			return await callOnce(port, method, path, headers, body);
+		} catch (e) {
+			if (tries >= 5 || (e as NodeJS.ErrnoException).code !== "ECONNREFUSED") throw e;
+			await new Promise((r) => setTimeout(r, 100));
+		}
+	}
+}
+function callOnce(port: number, method: string, path: string, headers: Record<string, string>, body?: unknown): Promise<Res> {
 	return new Promise((done, fail) => {
 		const data = body === undefined ? undefined : JSON.stringify(body);
 		const req = request({ host: "127.0.0.1", port, method, path, headers: { host: `localhost:${port}`, ...(data ? { "content-type": "application/json" } : {}), ...headers } }, (res) => {

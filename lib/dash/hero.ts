@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** A failure dash reports as JSON: a stable `code` for programs, and an HTTP-like `status`. */
@@ -61,6 +61,26 @@ export function pidAlive(pid: number): boolean {
 		return true;
 	} catch (e) {
 		return (e as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+/**
+ * `rel` (hero-relative, `/`-separated) as a regular file inside the hero's checkout, or null: a symlink (itself or in any
+ * folder of its path) is never followed, so a link target can't reach a file outside the hero.
+ */
+export function plainFile(main: string, rel: string): string | null {
+	const parts = rel.split("/");
+	let p = main;
+	try {
+		for (const [i, seg] of parts.entries()) {
+			p = join(p, seg);
+			const st = lstatSync(p);
+			if (st.isSymbolicLink()) return null;
+			if (i === parts.length - 1 ? !st.isFile() : !st.isDirectory()) return null;
+		}
+		return p;
+	} catch {
+		return null;
 	}
 }
 

@@ -1,10 +1,10 @@
-import { existsSync } from "node:fs";
+import { mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { overlapping } from "./current.ts";
 import { addDays, daysBetween, isIsoDate } from "./dates.ts";
 import { type Dash, dashProblems, DASH_CAPE_ID, isDash, type Link, linkTargetProblem, TIERS, toDash } from "./doc.ts";
-import { DashError, git } from "./hero.ts";
+import { DashError, dashDir, git, plainFile } from "./hero.ts";
 import { katyPresence, type Nosedive } from "./nosedive.ts";
 import { findDoc, heroConfig, listDashes, primaryDir } from "./store.ts";
 import { checkoutOf, saveRefusal } from "./trunk.ts";
@@ -26,7 +26,53 @@ export type SaveInput = {
 	links?: Link[];
 };
 
-export type SaveDeps = { nosedive: Nosedive };
+export type SaveDeps = {
+	nosedive: Nosedive;
+	/** Called after a save's checks and just before its write: tests use it to change the doc in that gap. */
+	beforeWrite?: () => void;
+};
+
+const lockDir = (main: string) => join(dashDir(main), "write.lock");
+
+/**
+ * Runs `fn` holding dash's write lock for the hero (a folder made atomically in `.nosedive/local/dash/`), so two dash
+ * processes (a standalone page and brij's mount) never write at once; a lock older than a minute is a dead holder's.
+ */
+export function withLock<T>(main: string, fn: () => T): T {
+	mkdirSync(dashDir(main), { recursive: true });
+	const dir = lockDir(main);
+	const until = Date.now() + 10_000;
+	for (;;) {
+		try {
+			mkdirSync(dir);
+			break;
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+			try {
+				if (Date.now() - statSync(dir).mtimeMs > 60_000) rmSync(dir, { recursive: true, force: true });
+			} catch {}
+			if (Date.now() > until) throw new DashError("dash: another dash write holds the lock; try again", "busy", 423);
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+		}
+	}
+	try {
+		return fn();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/** The shape of what the page sends in `links`: a list of `{target, rel, note?}`, each text. */
+export function linkShapeProblem(links: unknown): string | null {
+	if (!Array.isArray(links)) return "links must be a list";
+	for (const l of links) {
+		if (!l || typeof l !== "object" || Array.isArray(l)) return "each link must be an object {target, rel, note}";
+		const o = l as Record<string, unknown>;
+		if (typeof o.target !== "string" || typeof o.rel !== "string") return "each link needs a text target and rel";
+		if (o.note !== undefined && o.note !== null && typeof o.note !== "string") return "a link's note must be text";
+	}
+	return null;
+}
 
 /** Refuses a write unless katy's presence allows it and the main checkout is on a clean trunk. */
 export function writeGate(main: string, deps: SaveDeps): void {
@@ -48,7 +94,7 @@ export function linkProblems(main: string, links: Link[]): string[] {
 		if (!(TIERS as readonly string[]).includes(l.rel)) out.push(`${l.target}: rel ${JSON.stringify(l.rel)} isn't a tier (${TIERS.join(", ")})`);
 		const p = linkTargetProblem(l.target);
 		if (p) out.push(p);
-		else if (!/^https:/i.test(l.target) && !existsSync(join(main, ...l.target.split("/")))) out.push(`${l.target} isn't in the hero's checkout`);
+		else if (!/^https:/i.test(l.target) && !plainFile(main, l.target)) out.push(`${l.target} isn't a plain file in the hero's checkout (symlinks aren't followed)`);
 		if (seen.has(l.target)) out.push(`${l.target} is linked twice`);
 		seen.add(l.target);
 		if (l.note !== undefined && (typeof l.note !== "string" || l.note.length > 300 || /[\r\n]/.test(l.note))) out.push(`${l.target}: a note is one line of at most 300 characters`);
@@ -122,6 +168,15 @@ function overlapsOf(main: string, d: Dash) {
  * meta or links that wouldn't validate. Unchanged, it writes nothing. Else one `crud --batch` commit.
  */
 export function saveDash(main: string, input: SaveInput, deps: SaveDeps): Saved {
+	const shape =
+		(input.title !== undefined && input.title !== null && typeof input.title !== "string" ? "title must be text" : null) ??
+		null;
+	const bad =
+		shape ??
+		(["start", "end"] as const).map((k) => (input[k] !== undefined && typeof input[k] !== "string" ? `${k} must be text` : null)).find(Boolean) ??
+		(input.links !== undefined ? linkShapeProblem(input.links) : null) ??
+		(input.efforts !== undefined && (!input.efforts || typeof input.efforts !== "object" || Array.isArray(input.efforts)) ? "efforts must map each effort to its pilot" : null);
+	if (bad) throw new DashError(`dash: ${bad}`, "invalid", 400);
 	writeGate(main, deps);
 	const doc = findDoc(main, String(input.id ?? ""));
 	const config = heroConfig(main);
@@ -142,12 +197,21 @@ export function saveDash(main: string, input: SaveInput, deps: SaveDeps): Saved 
 		if (Object.keys(input.efforts).length) meta.efforts = input.efforts;
 		else delete meta.efforts;
 	}
-	const problems = [...dashProblems(meta), ...(input.links !== undefined ? linkProblems(main, Array.isArray(input.links) ? input.links : []) : [])];
+	const problems = [...dashProblems(meta), ...(input.links !== undefined ? linkProblems(main, input.links) : [])];
 	if (input.body !== undefined && typeof input.body !== "string") problems.push("body must be text");
 	if (problems.length) throw new DashError(`dash: ${problems.join("; ")}`, "invalid", 422, { problems });
 	const edits = batchFor(dash, input);
 	if (!edits.length) return { saved: false, id: dash.id, hash: doc.hash, commit: commitOf(main), overlaps: overlapsOf(main, dash) };
-	crud(deps, main, ["--batch", "-"], stringify(edits, { lineWidth: 0 }));
+	deps.beforeWrite?.();
+	withLock(main, () => {
+		// The hash is checked again under the lock, right before crud writes: a doc changed in the gap is refused, not overwritten.
+		const again = findDoc(main, dash.id);
+		if (!again || again.hash !== doc.hash) {
+			const now = again && toDash(again);
+			throw new DashError("dash: this dash changed since you opened it; your edits are kept in the page", "conflict", 409, now ? { doc: { ...now } } : undefined);
+		}
+		crud(deps, main, ["--batch", "-"], stringify(edits, { lineWidth: 0 }));
+	});
 	const after = findDoc(main, dash.id);
 	const now = after && toDash(after);
 	if (!after || !now) throw new DashError(`dash: crud saved, but ${doc.path} can't be read back`, "failed", 500);
@@ -185,11 +249,15 @@ export function newDash(main: string, input: NewInput, deps: SaveDeps): Saved {
 	const config = heroConfig(main);
 	if (dashes.some((d) => d.name === name)) throw new DashError(`dash: a dash starting ${input.start} exists already (${name})`, "exists", 409);
 	const kind = config.id === DASH_CAPE_ID ? "dash" : "dash:dash";
-	const r = crud(deps, main, [kind, `The hero's dash from ${input.start} to ${input.end}`, "--name", name, "--meta", "-"], JSON.stringify(meta));
-	const path = r.out.trim().split("\n").filter(Boolean).pop() ?? "";
-	const id = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.md$/.exec(path)?.[1];
-	if (!id) throw new DashError(`dash: crud minted, but printed no doc path (${path})`, "failed", 500);
-	crud(deps, main, [id, "--title", `Dash: ${input.start} to ${input.end}`]);
+	const { id, path } = withLock(main, () => {
+		if (listDashes(main).some((d) => d.name === name)) throw new DashError(`dash: a dash starting ${input.start} exists already (${name})`, "exists", 409);
+		const r = crud(deps, main, [kind, `The hero's dash from ${input.start} to ${input.end}`, "--name", name, "--meta", "-"], JSON.stringify(meta));
+		const path = r.out.trim().split("\n").filter(Boolean).pop() ?? "";
+		const id = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.md$/.exec(path)?.[1];
+		if (!id) throw new DashError(`dash: crud minted, but printed no doc path (${path})`, "failed", 500);
+		crud(deps, main, [id, "--title", `Dash: ${input.start} to ${input.end}`]);
+		return { id, path };
+	});
 	const after = findDoc(main, id);
 	const now = after && toDash(after);
 	if (!after || !now) throw new DashError(`dash: crud minted ${path}, but it can't be read back`, "failed", 500);

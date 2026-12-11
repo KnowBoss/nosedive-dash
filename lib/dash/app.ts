@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { brief, daysLeft, overlapping, pickDash, readDashes } from "./current.ts";
 import { pilotZone, type PilotZone, todayIn } from "./dates.ts";
 import type { Dash } from "./doc.ts";
+import { PAGE_KEY_HEADER, same } from "./guard.ts";
 import { DashError } from "./hero.ts";
 import { pickerItems, resolveLinks } from "./links.ts";
 import type { Nosedive } from "./nosedive.ts";
@@ -111,6 +112,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof
 export async function route(req: AppReq, ctx: AppCtx): Promise<AppRes> {
 	const path = req.path.replace(/^\/+/, "/");
 	try {
+		// Every write needs the page key, here too: a host that forgets its own check (brij's mount) leaves no write open.
+		if (req.method !== "GET" && req.method !== "HEAD") {
+			const given = String(req.headers?.[PAGE_KEY_HEADER] ?? "").slice(0, 200);
+			if (!given || !ctx.pageKey || !same(given, ctx.pageKey)) throw new DashError("dash: a write needs the page key: only the page itself may write", "forbidden", 403);
+		}
 		if (req.method === "GET" && (path === "/" || path === "")) {
 			return { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, body: page({ base: ctx.base, nonce: ctx.nonce, pageKey: ctx.pageKey, mounted: Boolean(ctx.mounted) }) };
 		}

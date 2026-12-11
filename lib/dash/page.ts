@@ -84,7 +84,7 @@ export const CLIENT = String.raw`
 	}
 	function render(md) {
 		var html = window.marked ? window.marked.parse(md || "", { gfm: true }) : "";
-		var clean = window.DOMPurify ? window.DOMPurify.sanitize(html, { USE_PROFILES: { html: true } }) : "";
+		var clean = window.DOMPurify ? window.DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "select", "textarea", "option", "iframe", "object", "embed", "svg", "math"], FORBID_ATTR: ["style", "srcset"] }) : "";
 		var box = el("div", { class: "md" });
 		box.innerHTML = clean;
 		box.querySelectorAll("a[href]").forEach(function (a) {

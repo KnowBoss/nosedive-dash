@@ -72,7 +72,7 @@ test("the CSP and frame headers come from the shared guard module, with the page
 	});
 });
 
-test("a write without the page key is refused: a token-only caller can read, never write", async () => {
+test("a write without the page key is refused: the key stops a browser doing what the pilot didn't mean (a guard against CSRF and DNS rebinding, not against local malware)", async () => {
 	await withServer(async (s, hero) => {
 		const made = newDash(hero, { start: "2030-01-07", end: "2030-01-11" }, { nosedive });
 		const { key } = await openPage(s.port, s.token);
@@ -161,15 +161,16 @@ test("dash:serve stops itself when idle, clears its record, and dash:status says
 test("requests keep it alive: idle counts from the last request", async () => {
 	const hero = makeHero();
 	try {
-		const s = await serve({ cwd: hero, port: 0, nosedive, idleMs: 400 });
+		// A margin a loaded machine can't eat: requests every 400 ms against 2 s of idle allowed.
+		const s = await serve({ cwd: hero, port: 0, nosedive, idleMs: 2000 });
 		const started = Date.now();
-		for (let i = 0; i < 4; i++) {
-			await new Promise((r) => setTimeout(r, 150));
-			await call(s.port, "GET", "/api/view", { "x-dash-token": s.token });
+		for (let i = 0; i < 7; i++) {
+			await new Promise((r) => setTimeout(r, 400));
+			assert.equal((await call(s.port, "GET", "/api/view", { "x-dash-token": s.token })).status, 200);
 		}
-		assert.equal(readHolder(hero)?.port, s.port, "still running after 600 ms of requests");
+		assert.equal(readHolder(hero)?.port, s.port, "still running after more than the idle time of requests");
 		assert.equal(await s.done, "idle");
-		assert.ok(Date.now() - started >= 900);
+		assert.ok(Date.now() - started >= 4500);
 	} finally {
 		dropHero(hero);
 	}

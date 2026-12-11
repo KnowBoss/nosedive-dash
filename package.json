@@ -5,7 +5,7 @@
 	"description": "Dash: a nosedive hero's sprint, edited in a WYSIWYG Markdown editor on the trunk and shown read-only off it, served on localhost behind a token or mounted at /dash by brij.",
 	"type": "module",
 	"scripts": {
-		"core-types": "test -d ../nosedive-core || (git clone -q --depth 1 https://github.com/KnowBoss/nosedive-core.git ../nosedive-core && cd ../nosedive-core && npm ci --no-audit --no-fund && npm run build)",
+		"core-types": "test -d ../nosedive-core || (git clone -q https://github.com/KnowBoss/nosedive-core.git ../nosedive-core && cd ../nosedive-core && git checkout -q f6a52fcc2ffabf82318a5316c8bdccfcbaf218e9 && npm ci --no-audit --no-fund && npm run build)",
 		"typecheck": "tsc",
 		"test": "node --test src/*.test.ts lib/dash/*.test.ts",
 		"vendor": "node scripts/vendor.ts"

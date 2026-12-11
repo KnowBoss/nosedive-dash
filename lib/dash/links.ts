@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { type Link, linkTargetProblem, parseDoc } from "./doc.ts";
-import { readText } from "./hero.ts";
+import { plainFile, readText } from "./hero.ts";
 import { heroConfig, primaryDir, readDocs, showFile, type Source } from "./store.ts";
 
 // A dash commits to its links: each names an effort by its root doc, a goal or a dive by its kb path, or an outside
@@ -15,7 +15,8 @@ export function resolveLinks(main: string, links: Link[], source: Source): Shown
 	return links.map((l) => {
 		if (/^https:/i.test(l.target)) return { ...l, title: l.target.replace(/^https:\/\//i, ""), kind: null, url: true, found: true };
 		if (linkTargetProblem(l.target)) return { ...l, title: l.target, kind: null, url: false, found: false };
-		const text = source.ref === null ? readText(join(main, ...l.target.split("/"))) : showFile(main, source.ref, l.target);
+		const file = source.ref === null ? plainFile(main, l.target) : null;
+		const text = source.ref === null ? (file ? readText(file) : null) : showFile(main, source.ref, l.target);
 		const doc = text === null ? null : parseDoc(text, l.target);
 		return { ...l, title: doc?.title ?? doc?.name ?? l.target, kind: doc?.kind ?? null, url: false, found: Boolean(doc) };
 	});
@@ -30,7 +31,8 @@ export function pickerItems(main: string): PickerItem[] {
 	const config = heroConfig(main);
 	const out: PickerItem[] = [];
 	for (const root of config.roots) {
-		const text = readText(join(main, ...root.split("/")));
+		const file = plainFile(main, root);
+		const text = file ? readText(file) : null;
 		const doc = text === null ? null : parseDoc(text, root);
 		if (doc && kindIs(doc.kind, "effort")) out.push({ target: root, title: doc.title ?? doc.name, name: doc.name, kind: "effort" });
 	}

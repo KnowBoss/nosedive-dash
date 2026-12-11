@@ -64,11 +64,22 @@ the trunk's tip as last fetched, never the branch.
 - **Idle**: with no request for 30 minutes, `dash:serve` stops itself; `dash:status` says so.
 
 **Security.** One guard module, [`lib/dash/guard.ts`](lib/dash/guard.ts), gates the page standalone and under brij's
-mount: the token on every request (traded once from the link for an HttpOnly cookie), the page key on every write (a
-same-origin fetch from the page itself, never a caller holding only the token), a strict CSP with a nonce,
-`frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`, `connect-src 'self'` and `form-action 'none'`. Nothing loads
-from a CDN. A dash's links may name only the hero's own docs or `https:` URLs. Never put a secret, a token or customer
-data in a dash.
+mount: the token on every request (new on every start, traded once from the link for an HttpOnly cookie), the page key
+on every write (also checked by the page's own routes, so a host that forgets it leaves no write open), a loopback Host,
+the Origin and fetch-metadata checks, a strict CSP with a nonce, `frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`,
+`connect-src 'self'` and `form-action 'none'`. Nothing loads from a CDN.
+
+What this guards, and what it doesn't: the token, the page key and the origin checks keep a web page (another site, or
+a DNS-rebinding trick) from reading or saving your dashes through your browser. They are **not** a defence against
+other software running as you on the same machine: a cookie isn't scoped by port, so another localhost app may see
+it, and anyone who holds the token can read the page key from the page and send the headers a browser would. The token
+changes on every start so an old link, or a cookie another app saw, stops working, and a request that fails the guard
+doesn't keep the page alive; but treat the page like any local service that can commit to your hero.
+
+A dash's links may name only the hero's own docs (plain files: a symlink is never followed) or `https:` URLs; the
+read-only view and the editor sanitise a dash's Markdown with DOMPurify (no styles, forms, frames or event handlers) and
+show titles, notes and targets as text. A save is checked against the doc's hash again, under a lock, just before it is
+written. Never put a secret, a token or customer data in a dash.
 
 **The editor** is [Milkdown](https://milkdown.dev) (`@milkdown/kit`, MIT), chosen over Toast UI Editor for its
 byte-for-byte Markdown round trip ([why](kb/01a262ec-f847-7a67-aec4-b0fba3d2907e.md)). Neither ships a browser-ready
@@ -88,7 +99,10 @@ no second server: `dash:brij-mount` names the module (`lib/dash/mount.ts`), whic
 A hero that kept its sprints under a `dash` kind of its own (`meta.week-of`) moves them with `dash:migrate`, once it
 wears the cape: each becomes a `dash:dash` (`start` its `week-of`, `end` four days on, unless set), and the hero's kind
 is dropped; the docs stay, as history. It fails closed: unless every doc validates, it writes nothing and names each
-doc that failed. `--dry-run` shows the plan.
+doc that failed, and, like a save, it refuses off the trunk, on a detached HEAD or with a dirty checkout. `--dry-run`
+shows the plan. It makes two crud commits (one batch that re-kinds every doc, then the drop of the hero's kind, which crud
+can't batch together); if the drop is refused, the docs are already the cape's and the error says so: run `dash:migrate`
+again, which then only drops the kind.
 
 ## Develop
 

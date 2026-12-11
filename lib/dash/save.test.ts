@@ -128,7 +128,7 @@ test("meta and links that wouldn't validate are refused before crud runs", () =>
 		bad({ end: "2030-01-01" }, /meta\.end \(2030-01-01\) comes before meta\.start/);
 		bad({ links: [{ target: "http://example.com/x", rel: "tier-1" }] }, /only the hero's own docs or https: URLs/);
 		bad({ links: [{ target: "../outside.md", rel: "tier-1" }] }, /isn't one of the hero's docs/);
-		bad({ links: [{ target: "kb/missing.md", rel: "tier-1" }] }, /isn't in the hero's checkout/);
+		bad({ links: [{ target: "kb/missing.md", rel: "tier-1" }] }, /isn't a plain file in the hero's checkout/);
 		bad({ links: [{ target: "kb/goal.md", rel: "parent.feat" }] }, /isn't a tier/);
 		bad({ title: "x".repeat(81) }, /meta\.title must be 1 to 80/);
 		bad({ efforts: { "Not An Effort": "sam" } }, /isn't an effort name/);
